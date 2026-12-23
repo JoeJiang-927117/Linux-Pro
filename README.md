@@ -1,4 +1,11 @@
-# Linux-Pro · Felix Network
+# Linux-Pro · FelixBridge
+
+面向联想 TB375FC 的 Linux ARM64 桌面组件。两个组件独立运行，均不需要在开机时启动 Wine。
+
+- [Windows 应用兼容层](docs/felix-bridge.md) · 单文件打开、PE 检查、Wine 前缀与安装登记、架构自检、7-Zip 往返验证。
+- [Felix Network](#felix-network) · 桌面 D-Bus 接口、订阅管理和按需代理。
+
+## Felix Network
 
 FelixBridge TB375FC 的桌面网络服务，面向 Debian ARM64。桌面通过系统 D-Bus 请求操作，普通权限的管理进程负责导入、校验和回退，systemd 按需启动独立账户下的 Mihomo。接口对应《FelixBridge TB375FC v2.0》第 17–21 页的第一阶段功能。
 
@@ -59,7 +66,7 @@ gdbus call --system --dest org.felixbridge.Network1 \
 在 Linux 构建机上使用 Go 1.24+、Make 和 dbus-run-session。从仓库根目录运行
 
 ```sh
-make build                          # build/arm64/felix-networkd
+make build                          # build/arm64/ 下的两个程序
 make test                           # 单元测试 + 隔离的 D-Bus 会话
 MIHOMO_BIN=/absolute/path/to/mihomo make test
 make install DESTDIR="$PWD/build/rootfs"

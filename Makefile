@@ -3,9 +3,19 @@ GOARCH ?= arm64
 DESTDIR ?=
 BIN := build/$(GOARCH)/felix-networkd
 
-.PHONY: build test install
+BRIDGE := build/$(GOARCH)/felix-bridge
+MINGW32 ?= i686-w64-mingw32-gcc
+MINGW64 ?= x86_64-w64-mingw32-gcc
+
+.PHONY: build test install probes
 build:
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath -o $(BIN) ./cmd/felix-networkd
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(GOARCH) $(GO) build -trimpath -o $(BRIDGE) ./cmd/felix-bridge
+
+probes:
+	mkdir -p build/probes
+	$(MINGW32) -Os -s $(PROBE32_LDFLAGS) tools/bridge-probe/main.c -o build/probes/x86.exe
+	$(MINGW64) -Os -s tools/bridge-probe/main.c -o build/probes/x64.exe
 
 test:
 	dbus-run-session -- env FELIX_TEST_BUS=1 $(GO) test -count=1 ./...
@@ -13,6 +23,7 @@ test:
 # Stage files for a Debian image. Never enable or start a service on the build host.
 install: build
 	test -n "$(DESTDIR)"
+	install -Dm755 $(BRIDGE) $(DESTDIR)/usr/local/bin/felix-bridge
 	install -Dm755 $(BIN) $(DESTDIR)/usr/local/libexec/felix-networkd
 	install -Dm644 -t $(DESTDIR)/usr/lib/systemd/system packaging/felix-*.service
 	install -Dm644 packaging/felix-network.sysusers $(DESTDIR)/usr/lib/sysusers.d/felix-network.conf
