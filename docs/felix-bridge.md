@@ -19,12 +19,7 @@ make install DESTDIR="$PWD/build/rootfs"
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o build/arm64/felix-bridge ./cmd/felix-bridge
 ```
 
-运行镜像另需已核验配套的 [Hangover / Wine + FEX](https://github.com/AndreRH/hangover)、Zenity 和图形驱动。它们不随源码打包。普通桌面用户登录后运行
-
-```sh
-felix-bridge doctor
-felix-bridge desktop
-```
+运行镜像另需已核验配套的 [Hangover / Wine + FEX](https://github.com/AndreRH/hangover)、Zenity 和图形驱动。它们不随源码打包。普通桌面用户登录后可运行 `felix-bridge doctor` 查看运行时路径。
 
 `doctor` 只查找候选文件和会话变量，不运行 Wine。空路径表示未找到，出现路径也不证明版本匹配或 FEX 能加载。默认从 PATH 查找 `wine` 和 `wineserver`。自定义安装时为**桌面会话**提供以下环境变量。
 
@@ -37,9 +32,48 @@ felix-bridge desktop
 
 ARM64 宿主启动 x86 或 x64 时都检查两个模块，同时指定 `HODLL=libwow64fex.dll` 和 `HODLL64=libarm64ecfex.dll`。ARM64 EXE 交给 ARM64 Wine 尝试，仍可能依赖其他架构的组件。x86_64 开发机只接受 x86、x64。纯 Wayland 会话在用户确认后为应用前缀设置 Wine Graphics 为 `wayland,x11`。默认不启用 DXVK。所有操作都使用 FelixBridge 独立前缀。
 
+## 双击 EXE 和应用菜单
+
+启动器应位于桌面会话的 PATH 中。Debian 上请安装 Zenity、xdg-utils、desktop-file-utils 和 shared-mime-info。以桌面用户执行以下命令即可检查依赖、登记“打开方式”和“Windows 应用”菜单。
+
+```sh
+felix-bridge doctor --desktop
+felix-bridge desktop
+```
+
+`doctor --desktop` 只检查本机环境。关注 `missing`、`handlerRegistered` 和 `managerRegistered`。ARM64 上按运行 x86 和 x64 程序的需要列出缺少的 FEX 模块。该命令不执行 Wine、外部工具或图形程序，也不判断当前 MIME 默认值。空的缺失项列表仍需搭配实际运行测试。
+
+`desktop` 只写当前用户的数据目录，登记单个本地文件的打开入口 `org.felixbridge.Windows.desktop`（`%f`）、应用管理入口和已登记程序的菜单项。安装了 `update-desktop-database` 时自动刷新 MIME 缓存。已有明确的默认打开方式会保留。系统没有显式首选项时，桌面可能自动选用唯一的处理程序。
+
+如需双击直接交给 FelixBridge，可在文件管理器的“打开方式”中设为默认，也可以主动执行以下命令。
+
+```sh
+felix-bridge desktop --default
+```
+
+此命令仅用 `xdg-mime` 修改并复查当前用户的 `application/vnd.microsoft.portable-executable` 关联。该类型也可能包含 DLL 等文件，启动器仍会拒绝非应用文件。其他 MIME 类型按文件管理器设置处理。要恢复旧关联，在文件管理器重新选择原程序。双击始终保留来源确认，取消时不运行 Wine、不增加菜单项。
+
+从“Windows 应用”可选择“打开 EXE”，选择空闲应用启动，或对忙碌应用请求退出。列表是打开时的快照，执行时再检查登记和会话。没有登记时直接显示文件选择器。登记成功后也可以从应用自己的菜单项启动。菜单仅传应用 ID，不把 EXE 路径或名称拼进命令。运行时仍检查主程序摘要、运行环境和前缀锁。
+
+### 图标和桌面隔离
+
+- 应用菜单和 Dock 使用应用原图标，不叠加快捷方式箭头、链接徽标或运行状态角标。只从已核验的入口读取第一组 PE 图标，优先选取大尺寸的方形 PNG 或非压缩 DIB，重新编码为 PNG。没有可用图标时使用主题图标 `application-x-executable`。应用图案本身保持原样。
+- 菜单项是用户 `applications` 目录中的普通文件，不向 Linux 桌面放置文件或符号链接。图标缓存保留在各自的应用目录。启动器禁用 Wine 的菜单自动导出器，并在前缀内为当前用户和 Public 预建独立的 Desktop，接收安装器通过常规 Windows 桌面接口创建的 .lnk 文件。
+- 旧前缀中 Desktop 若为符号链接，会在下次运行前与空目录原子交换。原链接保存在同级的 `.felix-previous-desktop-*`，目标中的文档和已有图标保持原位。此设置不修改 Linux 文件管理器的全局图标主题。直接访问 Linux 路径的程序或使用自定义注册表目录的程序仍可能写入外部目录。
+- 登记后，重新定位、卸载和恢复都会尝试同步对应的菜单项。卸载时图标随应用归档，恢复后重新可用。用户改写的菜单文件会保留。同步失败时先检查错误，修复后重跑 `felix-bridge desktop` 即可，无需重装应用。
+
 ## 给桌面和 Dock 开发者
 
-`desktop` 在用户的 `applications` 目录登记 `org.felixbridge.Windows.desktop`，使用单文件占位符 `%f`。已有自定义文件会被保留。在文件管理器的“打开方式”中选 FelixBridge，由用户决定是否设为默认。需要刷新缓存时可在用户会话中执行 `update-desktop-database` 并指定该目录。
+`felix-bridge tasks` 返回按需读取的 JSON 数组，涵盖已登记应用和仍在首次运行或安装的任务。使用 `id` 区分同名应用。存在菜单文件时提供 `desktopId`。将 `icon` 作为 PNG 绝对路径或主题名称直接显示，不加小箭头。任务状态用独立文字或图标外的指示点表示。此接口供本地 Dock 接入，没有常驻进程，名称和图标路径应视为用户隐私。
+
+| 字段或命令 | 用途 |
+|---|---|
+| `state` | `idle`、`busy` 或 `unknown`。未核实时不显示已退出 |
+| `action` | 忙碌时可见 `opening`、`installing`、`running`、`relinking` 或 `trial`，表示当前操作类型 |
+| `canStop` | 仅在可验证的会话中显示退出操作，实际请求时再核对 |
+| `manage` | 按需打开应用列表或 EXE 选择器 |
+| `launch ID` | 和 `run ID` 使用同一条启动路径，另提供图形错误提示 |
+| `request-stop ID` | 弹出保存提醒，经确认后请求该会话退出。取消不发出请求，应用可以拒绝 |
 
 前端应使用参数数组异步启动，避免拼接 shell 字符串。不要将 `inspect` 路径、应用列表或命令参数写入公开日志。查询结果和成功登记记录以 JSON 写到 stdout，错误说明写到 stderr 并返回非零。取消确认不输出登记记录，前端应刷新 `apps`，不要仅凭退出码显示“安装成功”。
 
@@ -136,3 +170,10 @@ felix-bridge verify-7z --trusted '/path/to/7-Zip/7z.exe'
 - 设置 `FELIX_TEST_DXVK` 为已解压的 2.7.1 绝对目录后运行 `go test -count=1 ./internal/bridge`，可额外覆盖试跑失败、启用、文件损坏拦截和回退。未提供目录时该集成用例跳过。
 - 在隔离 Xvfb、Wine64 和 Mesa llvmpipe 软件 Vulkan 环境中核对原生 dxgi、d3d11 DLL 的加载。D3D11 样本创建纹理、清屏、复制并读回预期像素，验证副本试跑、正式启用后运行以及回退。没有使用 TB375FC 的 Mali GPU。
 - 两个受控 Windows 窗口分别接受与拒绝会话结束请求。拒绝时程序保留，状态返回 waiting。云机中部分同用户进程不可观测，整组 PSS 总量和零常驻结论仍未核验。
+
+
+### 桌面集成验证
+
+- 在临时用户目录使用 Debian GIO、Xvfb 和 Wine64 进行端到端验证。通过 `gio open` 打开路径含中文、空格、括号、百分号和字面量 `%f` 的测试 EXE，验证取消、首次运行、按 ID 重开、请求退出、重新定位、卸载和恢复。自动化操作使用模拟确认按钮，另用 Zenity 4 检查列表和确认框能否打开。
+- 从 7-Zip 的 7zFM.exe 提取 48 × 48 索引色图标。自动测试逐像素核对样本图标，覆盖透明掩码和损坏资源。另用 Windows 测试程序通过系统桌面目录接口写入 .lnk 标记，标记留在虚拟桌面，临时 Linux 桌面为空。
+- ARM64 启动器在 QEMU 下验证了缺失模块提示、菜单登记、GIO 启动、图标提取和 Wayland 配置参数。该项用模拟运行时检查参数。TB375FC 真机上的 Hangover、FEX、窗口和自制 Dock 外观仍需实测。

@@ -56,46 +56,6 @@ func (dialog) ChooseMain(drive string) (string, error) {
 	return zenity("--file-selection", "--title=选择已安装应用的主程序", "--filename="+drive+"/", "--file-filter=Windows | *.exe *.EXE")
 }
 
-func desktop() error {
-	base, err := bridge.Base()
-	if err != nil {
-		return err
-	}
-	dir := filepath.Join(filepath.Dir(base), "applications")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	const entry = `[Desktop Entry]
-Type=Application
-Name=FelixBridge
-Comment=打开 Windows 应用
-Exec=felix-bridge open %f
-TryExec=felix-bridge
-Terminal=false
-NoDisplay=true
-MimeType=application/x-ms-dos-executable;application/vnd.microsoft.portable-executable;application/x-msdownload;
-Actions=Install;
-
-[Desktop Action Install]
-Name=安装新应用
-Exec=felix-bridge install %f
-`
-	path := filepath.Join(dir, "org.felixbridge.Windows.desktop")
-	if b, err := os.ReadFile(path); err == nil && string(b) == entry {
-		return nil
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(entry)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	return closeErr
-}
-
 func run(args []string) (any, error) {
 	if len(args) == 1 && args[0] == "doctor" {
 		return bridge.Detect(), nil
@@ -108,22 +68,56 @@ func run(args []string) (any, error) {
 		return nil, err
 	}
 	m := bridge.Manager{Base: base, Runtime: bridge.Detect()}
+	value, err := dispatch(m, args)
+	if err == nil {
+		var id string
+		switch v := value.(type) {
+		case bridge.App:
+			id = v.ID
+		case bridge.Archive:
+			id = args[1]
+		}
+		if len(args) == 2 && args[0] == "restore" {
+			id, _, _ = strings.Cut(args[1], "-")
+		}
+		if id != "" {
+			// The application operation has already committed. Preserve its
+			// result (especially restoreKey) even if a shortcut was customized.
+			if e := m.SyncMenu(id); e != nil {
+				fmt.Fprintln(os.Stderr, "菜单未同步，请检查后运行 felix-bridge desktop。", e)
+			}
+		}
+	}
+	return value, err
+}
+
+func dispatch(m bridge.Manager, args []string) (any, error) {
 	switch len(args) {
 	case 1:
 		switch args[0] {
 		case "desktop":
-			return nil, desktop()
+			return nil, m.Desktop()
+		case "tasks":
+			return m.Tasks()
+		case "manage":
+			return manage(m)
 		case "apps":
 			return m.Apps()
 		}
 	case 2:
 		switch args[0] {
-		case "open", "install":
-			a, err := m.Open(args[1], args[0] == "install", dialog{})
-			if errors.Is(err, chooseInstall) {
-				return m.Open(args[1], true, dialog{})
+		case "doctor":
+			if args[1] == "--desktop" {
+				return m.CheckDesktop(), nil
 			}
-			return a, err
+		case "open", "install":
+			return openApp(m, args[1], args[0] == "install")
+		case "desktop":
+			if args[1] == "--default" {
+				return nil, setDefault(m)
+			}
+		case "request-stop":
+			return requestStop(m, args[1])
 		case "graphics":
 			return m.Graphics(args[1])
 		case "stop":
@@ -136,7 +130,7 @@ func run(args []string) (any, error) {
 			return nil, m.Restore(args[1])
 		case "status":
 			return m.Status(args[1])
-		case "run":
+		case "run", "launch":
 			return nil, m.Run(args[1])
 		}
 	case 3:
@@ -193,7 +187,7 @@ func run(args []string) (any, error) {
 			return results, nil
 		}
 	}
-	return nil, errors.New("用法: felix-bridge doctor | inspect FILE | desktop | open FILE | install FILE | apps | run ID | relink ID FILE | status ID | stop ID | report ID | monitor ID COUNT | uninstall ID [--confirm CODE] | restore KEY | graphics ID | graphics ID trial DIR | graphics ID enable | graphics ID rollback | test --trusted X86 X64 | verify-7z --trusted 7Z.EXE")
+	return nil, errors.New("用法: felix-bridge doctor [--desktop] | inspect FILE | desktop [--default] | manage | tasks | open FILE | install FILE | apps | run ID | launch ID | request-stop ID | relink ID FILE | status ID | stop ID | report ID | monitor ID COUNT | uninstall ID [--confirm CODE] | restore KEY | graphics ID | graphics ID trial DIR | graphics ID enable | graphics ID rollback | test --trusted X86 X64 | verify-7z --trusted 7Z.EXE")
 }
 
 func main() {
@@ -207,8 +201,11 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		if len(args) > 0 && (args[0] == "open" || args[0] == "install" || args[0] == "relink") {
-			zenity("--error", "--no-markup", "--title=FelixBridge", "--text="+err.Error())
+		if len(args) > 0 {
+			switch args[0] {
+			case "open", "install", "relink", "manage", "launch", "request-stop":
+				zenity("--error", "--no-markup", "--title=FelixBridge", "--text="+err.Error())
+			}
 		}
 		os.Exit(1)
 	}

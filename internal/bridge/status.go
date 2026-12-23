@@ -12,12 +12,18 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+type activity struct {
+	Action string `json:"action,omitempty"`
+	Name   string `json:"name,omitempty"`
+}
+
 type sessionOwner struct {
-	Runtime   Runtime `json:"runtime"`
-	Stoppable bool    `json:"stoppable"`
-	PID       int     `json:"launcherPid"`
-	Start     uint64  `json:"startTicks"`
-	Finished  int64   `json:"finished,omitempty"`
+	Activity  activity `json:"activity,omitempty"`
+	Runtime   Runtime  `json:"runtime"`
+	Stoppable bool     `json:"stoppable"`
+	PID       int      `json:"launcherPid"`
+	Start     uint64   `json:"startTicks"`
+	Finished  int64    `json:"finished,omitempty"`
 }
 
 type Status struct {

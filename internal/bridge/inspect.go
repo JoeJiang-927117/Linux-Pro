@@ -15,6 +15,7 @@ import (
 )
 
 type Image struct {
+	resources peResources
 	Path      string   `json:"path"`
 	Machine   string   `json:"machine"`
 	Bits      int      `json:"bits"`
@@ -176,6 +177,9 @@ func parsePE(r io.ReaderAt, length int64) (Image, error) {
 		}
 		if addr+size > total || locate(addr, max(1, size), false) < 0 {
 			return img, badPE
+		}
+		if i == 2 {
+			img.resources = peResources{locate(addr, size, false), addr, size}
 		}
 		if i == 14 {
 			img.Managed = true

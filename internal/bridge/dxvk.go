@@ -212,7 +212,7 @@ func (m Manager) Trial(id, source string) error {
 		if err := save(alt, graphicsFile, g); err != nil {
 			return err
 		}
-		err = m.Runtime.track(dir, alt, false, func(prefix string) error {
+		err = m.Runtime.track(dir, alt, activity{Action: "trial"}, func(prefix string) error {
 			return m.Runtime.execute(img, prefix, filepath.Dir(img.Path), nil)
 		})
 		if err != nil {

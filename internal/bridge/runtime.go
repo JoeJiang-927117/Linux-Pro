@@ -118,6 +118,10 @@ func (r Runtime) wait(prefix string) error {
 // Serialize changes per prefix. On recovery from a killed launcher, do not
 // conclude that an unlocked file means its Wine clients have exited.
 func (r Runtime) session(dir string, fn func(prefix string) error) error {
+	return r.sessionFor(dir, activity{Action: "running"}, fn)
+}
+
+func (r Runtime) sessionFor(dir string, task activity, fn func(prefix string) error) error {
 	lock, err := lockSession(dir)
 	if err != nil {
 		return err
@@ -144,11 +148,16 @@ func (r Runtime) session(dir string, fn func(prefix string) error) error {
 	if err := r.wait(prefix); err != nil {
 		return err
 	}
-	return r.track(dir, prefix, true, fn)
+	return r.track(dir, prefix, task, fn)
 }
 
-func (r Runtime) track(dir, prefix string, stoppable bool, fn func(string) error) error {
-	owner := sessionOwner{PID: os.Getpid(), Runtime: r, Stoppable: stoppable}
+func (r Runtime) track(dir, prefix string, task activity, fn func(string) error) error {
+	if task.Action != "relinking" {
+		if err := privateDesktops(prefix); err != nil {
+			return fmt.Errorf("无法隔离 Windows 桌面: %w", err)
+		}
+	}
+	owner := sessionOwner{PID: os.Getpid(), Runtime: r, Activity: task, Stoppable: task.Action != "trial" && task.Action != "relinking"}
 	owner.Start, _ = processStart(owner.PID)
 	if err := save(dir, "session.json", owner); err != nil {
 		return err

@@ -95,6 +95,15 @@ func (r Runtime) idle(prefix string) error {
 // Only a verified active launcher may receive a graceful end-session request.
 // Never signal a process by PID/name or use wineboot's force or kill options.
 func (m Manager) Stop(id string) (Status, error) {
+	return m.stop(id, nil)
+}
+
+// The gate keeps a confirmation for this session from reaching a later launch.
+func (m Manager) ConfirmStop(id string, confirm func(string) error) (Status, error) {
+	return m.stop(id, confirm)
+}
+
+func (m Manager) stop(id string, confirm func(string) error) (Status, error) {
 	unknown := Status{State: "unknown"}
 	if !appID.MatchString(id) {
 		return unknown, errors.New("无效应用 ID")
@@ -122,6 +131,19 @@ func (m Manager) Stop(id string) (Status, error) {
 	prefix := filepath.Join(dir, "prefix")
 	if err := realDir(prefix); err != nil {
 		return unknown, err
+	}
+	if confirm != nil {
+		name := owner.Activity.Name
+		if name == "" {
+			a, err := m.load(id)
+			if err != nil {
+				return unknown, err
+			}
+			name = a.Name
+		}
+		if err := confirm(name); err != nil {
+			return s, err
+		}
 	}
 	// Do not bootstrap an idle server just to ask it to exit.
 	if err := m.Runtime.idle(prefix); !errors.Is(err, errBusy) {

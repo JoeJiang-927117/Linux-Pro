@@ -144,7 +144,11 @@ func (m Manager) Open(path string, install bool, ui UI) (App, error) {
 		return App{}, err
 	}
 	var a App
-	err = m.Runtime.session(dir, func(prefix string) error {
+	action := "opening"
+	if install {
+		action = "installing"
+	}
+	err = m.Runtime.sessionFor(dir, activity{Action: action, Name: filepath.Base(img.Path)}, func(prefix string) error {
 		if install {
 			_, err := m.load(id)
 			if err == nil {
@@ -206,11 +210,20 @@ func (m Manager) Run(id string) error {
 }
 
 func (m Manager) appImage(a App, prefix string) (Image, error) {
+	if a.Runtime != m.Runtime {
+		return Image{}, errors.New("运行环境与登记时不同，请检查 Wine、FEX 和图形会话")
+	}
+	img, err := entryImage(a, prefix)
+	if err != nil {
+		return img, err
+	}
+	return img, m.Runtime.Check(img)
+}
+
+// Also used when synchronizing icons, without requiring Wine or a display.
+func entryImage(a App, prefix string) (Image, error) {
 	var img Image
 	var err error
-	if a.Runtime != m.Runtime {
-		return img, errors.New("运行环境与登记时不同，请检查 Wine、FEX 和图形会话")
-	}
 	if a.Installed {
 		drive := filepath.Join(prefix, "drive_c")
 		if !filepath.IsLocal(a.Entry) {
@@ -225,9 +238,6 @@ func (m Manager) appImage(a App, prefix string) (Image, error) {
 	}
 	if img.SHA256 != a.SHA256 {
 		return img, errors.New("已登记程序发生变化，启动已取消，请重新核验")
-	}
-	if err := m.Runtime.Check(img); err != nil {
-		return img, err
 	}
 	return img, nil
 }
@@ -259,7 +269,7 @@ func (m Manager) Relink(id, path string, ui UI) (App, error) {
 	if err := m.Runtime.Check(img); err != nil {
 		return App{}, err
 	}
-	err = m.Runtime.session(m.dir(id), func(prefix string) error {
+	err = m.Runtime.sessionFor(m.dir(id), activity{Action: "relinking"}, func(prefix string) error {
 		if current, err := m.load(id); err != nil || current != a {
 			return errors.New("登记已经改变，请刷新后重试")
 		}
