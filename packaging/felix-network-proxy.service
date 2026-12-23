@@ -1,0 +1,27 @@
+[Unit]
+Description=Felix Network (Mihomo application proxy)
+After=network.target felix-network-manager.service
+BindsTo=felix-network-manager.service
+Conflicts=felix-network.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=felix-net
+Group=felix-net
+UMask=0077
+RuntimeDirectory=felix-mihomo-proxy
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/mihomo -d /run/felix-mihomo-proxy -f /run/felix-network/config.yaml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+StandardOutput=null
+StandardError=null

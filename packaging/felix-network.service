@@ -1,0 +1,29 @@
+[Unit]
+Description=Felix Network (Mihomo TUN)
+After=network.target felix-network-manager.service
+BindsTo=felix-network-manager.service
+Conflicts=felix-network-proxy.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=felix-net
+Group=felix-net
+UMask=0077
+RuntimeDirectory=felix-mihomo-tun
+RuntimeDirectoryMode=0700
+ExecStart=/usr/local/bin/mihomo -d /run/felix-mihomo-tun -f /run/felix-network/config.yaml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=10s
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+DevicePolicy=closed
+DeviceAllow=/dev/net/tun rw
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+PrivateTmp=yes
+StandardOutput=null
+StandardError=null

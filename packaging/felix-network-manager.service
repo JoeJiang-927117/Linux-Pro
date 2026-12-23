@@ -1,0 +1,23 @@
+[Unit]
+Description=Felix Network desktop broker
+After=dbus.service systemd-logind.service
+
+[Service]
+Type=dbus
+BusName=org.felixbridge.Network1
+User=felix-manager
+Group=felix-net
+EnvironmentFile=/etc/felix-network.conf
+ExecStart=/usr/local/libexec/felix-networkd
+StateDirectory=felix-network
+StateDirectoryMode=0700
+RuntimeDirectory=felix-network
+RuntimeDirectoryMode=0750
+UMask=0077
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes
+ProtectSystem=strict
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+MemoryMax=192M

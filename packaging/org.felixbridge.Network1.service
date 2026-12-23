@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.felixbridge.Network1
+Exec=/bin/false
+User=felix-manager
+SystemdService=felix-network-manager.service
