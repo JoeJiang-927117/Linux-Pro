@@ -7,7 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/JoeJiang-927117/Linux-Pro/internal/bridge"
 )
@@ -122,12 +124,51 @@ func run(args []string) (any, error) {
 				return m.Open(args[1], true, dialog{})
 			}
 			return a, err
+		case "graphics":
+			return m.Graphics(args[1])
+		case "stop":
+			return m.Stop(args[1])
+		case "report":
+			return m.Report(args[1])
+		case "uninstall":
+			return m.PreviewRemoval(args[1])
+		case "restore":
+			return nil, m.Restore(args[1])
 		case "status":
 			return m.Status(args[1])
 		case "run":
 			return nil, m.Run(args[1])
 		}
 	case 3:
+		switch args[0] {
+		case "monitor":
+			n, err := strconv.Atoi(args[2])
+			if err != nil || n < 1 || n > 3600 {
+				return nil, errors.New("采样次数应为 1 到 3600")
+			}
+			ticker := time.NewTicker(time.Second)
+			defer ticker.Stop()
+			for i := 0; i < n; i++ {
+				if i > 0 {
+					<-ticker.C
+				}
+				result, err := m.Report(args[1])
+				if err != nil {
+					return nil, err
+				}
+				if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+					return nil, err
+				}
+			}
+			return nil, nil
+		case "graphics":
+			switch args[2] {
+			case "enable":
+				return nil, m.SwitchGraphics(args[1], true)
+			case "rollback":
+				return nil, m.SwitchGraphics(args[1], false)
+			}
+		}
 		if args[0] == "relink" {
 			return m.Relink(args[1], args[2], dialog{relink: true})
 		}
@@ -138,6 +179,12 @@ func run(args []string) (any, error) {
 			return bridge.Result{Test: "verify-7z", Passed: true}, nil
 		}
 	case 4:
+		if args[0] == "uninstall" && args[2] == "--confirm" {
+			return m.Uninstall(args[1], args[3])
+		}
+		if args[0] == "graphics" && args[2] == "trial" {
+			return nil, m.Trial(args[1], args[3])
+		}
 		if args[0] == "test" && args[1] == "--trusted" {
 			results := []bridge.Result{m.Probe(args[2], "x86"), m.Probe(args[3], "x64")}
 			if !results[0].Passed || !results[1].Passed {
@@ -146,7 +193,7 @@ func run(args []string) (any, error) {
 			return results, nil
 		}
 	}
-	return nil, errors.New("用法: felix-bridge doctor | inspect FILE | desktop | open FILE | install FILE | apps | run ID | relink ID FILE | status ID | test --trusted X86 X64 | verify-7z --trusted 7Z.EXE")
+	return nil, errors.New("用法: felix-bridge doctor | inspect FILE | desktop | open FILE | install FILE | apps | run ID | relink ID FILE | status ID | stop ID | report ID | monitor ID COUNT | uninstall ID [--confirm CODE] | restore KEY | graphics ID | graphics ID trial DIR | graphics ID enable | graphics ID rollback | test --trusted X86 X64 | verify-7z --trusted 7Z.EXE")
 }
 
 func main() {

@@ -13,18 +13,26 @@ import (
 )
 
 type sessionOwner struct {
-	PID      int    `json:"launcherPid"`
-	Start    uint64 `json:"startTicks"`
-	Finished int64  `json:"finished,omitempty"`
+	Runtime   Runtime `json:"runtime"`
+	Stoppable bool    `json:"stoppable"`
+	PID       int     `json:"launcherPid"`
+	Start     uint64  `json:"startTicks"`
+	Finished  int64   `json:"finished,omitempty"`
 }
 
 type Status struct {
 	State    string `json:"state"`
+	Reason   string `json:"reason,omitempty"`
 	LastWait int64  `json:"lastWait,omitempty"`
 }
 
+var errZombie = errors.New("进程已结束")
+
 func processStart(pid int) (uint64, error) {
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	// Always name the thread-group leader. Under qemu-user, opening the
+	// current process's /proc/<pid>/stat may return the calling thread's
+	// start time instead, which changes as a goroutine moves between threads.
+	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/stat", pid, pid))
 	if err != nil {
 		return 0, err
 	}
@@ -34,10 +42,23 @@ func processStart(pid int) (uint64, error) {
 		return 0, errors.New("无法核对进程")
 	}
 	fields := strings.Fields(string(stat[end+1:]))
-	if len(fields) < 20 || fields[0] == "Z" {
+	if len(fields) > 0 && fields[0] == "Z" {
+		return 0, errZombie
+	}
+	if len(fields) < 20 {
 		return 0, errors.New("无法核对进程")
 	}
 	return strconv.ParseUint(fields[19], 10, 64)
+}
+
+func readOwner(dir string) (sessionOwner, error) {
+	var owner sessionOwner
+	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
+	if err != nil {
+		return owner, err
+	}
+	err = json.Unmarshal(data, &owner)
+	return owner, err
 }
 
 // Status reports the launcher's session, never a zero-process or PSS claim.
@@ -54,9 +75,8 @@ func (m Manager) Status(id string) (Status, error) {
 	}
 	defer lock.Close()
 	lockErr := unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB)
-	data, err := os.ReadFile(filepath.Join(dir, "session.json"))
-	var owner sessionOwner
-	if err != nil || json.Unmarshal(data, &owner) != nil {
+	owner, err := readOwner(dir)
+	if err != nil {
 		return unknown, nil
 	}
 	if lockErr == nil && owner.Finished > 0 {

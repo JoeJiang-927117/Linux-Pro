@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -93,7 +94,11 @@ func (r Runtime) Check(img Image) error {
 }
 
 func (r Runtime) command(prefix, dir, bin string, args ...string) *exec.Cmd {
-	cmd := exec.Command(bin, args...)
+	return r.commandContext(context.Background(), prefix, dir, bin, args...)
+}
+
+func (r Runtime) commandContext(ctx context.Context, prefix, dir, bin string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = dir
 	// A launcher must never inherit a different application's prefix.
 	cmd.Env = append(cmd.Environ(), "WINEPREFIX="+prefix, "WINEDLLOVERRIDES=winemenubuilder.exe=")
@@ -113,17 +118,11 @@ func (r Runtime) wait(prefix string) error {
 // Serialize changes per prefix. On recovery from a killed launcher, do not
 // conclude that an unlocked file means its Wine clients have exited.
 func (r Runtime) session(dir string, fn func(prefix string) error) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_CREATE|os.O_RDWR|unix.O_NOFOLLOW, 0600)
+	lock, err := lockSession(dir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err := unix.Flock(int(lock.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return errors.New("这个应用已有任务，请先完成当前操作")
-	}
 	var fs unix.Statfs_t
 	if err := unix.Statfs(dir, &fs); err != nil {
 		return err
@@ -145,7 +144,11 @@ func (r Runtime) session(dir string, fn func(prefix string) error) error {
 	if err := r.wait(prefix); err != nil {
 		return err
 	}
-	owner := sessionOwner{PID: os.Getpid()}
+	return r.track(dir, prefix, true, fn)
+}
+
+func (r Runtime) track(dir, prefix string, stoppable bool, fn func(string) error) error {
+	owner := sessionOwner{PID: os.Getpid(), Runtime: r, Stoppable: stoppable}
 	owner.Start, _ = processStart(owner.PID)
 	if err := save(dir, "session.json", owner); err != nil {
 		return err
@@ -166,6 +169,19 @@ func (r Runtime) execute(img Image, prefix, dir string, stdout io.Writer, args .
 		return err
 	}
 	cmd := r.command(prefix, dir, r.Wine, append([]string{img.Path}, args...)...)
+	g, err := profile(prefix)
+	if err != nil {
+		return err
+	}
+	if g != nil {
+		if g.EntryHash != img.SHA256 {
+			return errors.New("DXVK 试跑入口已改变，请回退")
+		}
+		if err := dxvkDLLs(prefix, ""); err != nil {
+			return err
+		}
+		cmd.Env = append(cmd.Env, "WINEDLLOVERRIDES=winemenubuilder.exe=;d3d8,d3d9,d3d10core,d3d11,dxgi=n", "DXVK_LOG_LEVEL=none")
+	}
 	cmd.Stdout = stdout
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("Wine 运行失败: %w", err)

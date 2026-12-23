@@ -16,6 +16,7 @@ probes:
 	mkdir -p build/probes
 	$(MINGW32) -Os -s $(PROBE32_LDFLAGS) tools/bridge-probe/main.c -o build/probes/x86.exe
 	$(MINGW64) -Os -s tools/bridge-probe/main.c -o build/probes/x64.exe
+	$(MINGW64) -Os -s tools/bridge-probe/d3d11.c -ld3d11 -o build/probes/d3d11.exe
 
 test:
 	dbus-run-session -- env FELIX_TEST_BUS=1 $(GO) test -count=1 ./...

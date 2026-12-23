@@ -2,7 +2,7 @@
 
 面向联想 TB375FC 的 Linux ARM64 桌面组件。两个组件独立运行，均不需要在开机时启动 Wine。
 
-- [Windows 应用兼容层](docs/felix-bridge.md) · 单文件打开、PE 检查、Wine 前缀与安装登记、架构自检、7-Zip 往返验证。
+- [Windows 应用兼容层](docs/felix-bridge.md) · 单文件打开、PE 检查、独立 Wine 前缀、安全退出、可恢复卸载、PSS 监测和 DXVK 试跑。
 - [Felix Network](#felix-network) · 桌面 D-Bus 接口、订阅管理和按需代理。
 
 ## Felix Network

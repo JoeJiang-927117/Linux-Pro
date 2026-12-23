@@ -189,31 +189,47 @@ func (m Manager) Run(id string) error {
 	if err != nil {
 		return err
 	}
-	if a.Runtime != m.Runtime {
-		return errors.New("运行环境与登记时不同，请检查 Wine、FEX 和图形会话")
+	if _, err := m.appImage(a, filepath.Join(m.dir(id), "prefix")); err != nil {
+		return err
 	}
+	return m.Runtime.session(m.dir(id), func(prefix string) error {
+		current, err := m.load(id)
+		if err != nil || current != a {
+			return errors.New("应用登记已变化，请刷新")
+		}
+		img, err := m.appImage(a, prefix)
+		if err != nil {
+			return err
+		}
+		return m.Runtime.execute(img, prefix, filepath.Dir(img.Path), nil)
+	})
+}
+
+func (m Manager) appImage(a App, prefix string) (Image, error) {
 	var img Image
+	var err error
+	if a.Runtime != m.Runtime {
+		return img, errors.New("运行环境与登记时不同，请检查 Wine、FEX 和图形会话")
+	}
 	if a.Installed {
-		drive := filepath.Join(m.dir(id), "prefix", "drive_c")
+		drive := filepath.Join(prefix, "drive_c")
 		if !filepath.IsLocal(a.Entry) {
-			return errors.New("无效的主程序路径")
+			return img, errors.New("无效的主程序路径")
 		}
 		img, _, err = installedEntry(drive, filepath.Join(drive, a.Entry))
 	} else {
 		img, err = Inspect(a.Entry)
 	}
 	if err != nil {
-		return err
+		return img, err
 	}
 	if img.SHA256 != a.SHA256 {
-		return errors.New("已登记程序发生变化，启动已取消，请重新核验")
+		return img, errors.New("已登记程序发生变化，启动已取消，请重新核验")
 	}
 	if err := m.Runtime.Check(img); err != nil {
-		return err
+		return img, err
 	}
-	return m.Runtime.session(m.dir(id), func(prefix string) error {
-		return m.Runtime.execute(img, prefix, filepath.Dir(img.Path), nil)
-	})
+	return img, nil
 }
 
 // Relink preserves the application ID and prefix when an executable moves.
@@ -249,6 +265,13 @@ func (m Manager) Relink(id, path string, ui UI) (App, error) {
 		}
 		if err := unchanged(img); err != nil {
 			return err
+		}
+		g, err := profile(prefix)
+		if err != nil {
+			return err
+		}
+		if g != nil && g.EntryHash != img.SHA256 {
+			return errors.New("请先回退到 Wine 原前缀，再更换主程序")
 		}
 		a.Entry, a.Name, a.Machine, a.SHA256 = entry, filepath.Base(entry), img.Machine, img.SHA256
 		return save(m.dir(id), "app.json", a)
