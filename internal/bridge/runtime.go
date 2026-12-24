@@ -68,6 +68,13 @@ func Detect() Runtime {
 	return r
 }
 
+// Display sessions can change between logins. Keep the host, Wine pair
+// and FEX paths pinned, and check GUI availability in the current session.
+func (r Runtime) sameInstallation(other Runtime) bool {
+	r.Display = other.Display
+	return r == other
+}
+
 func (r Runtime) Check(img Image) error {
 	if os.Geteuid() == 0 {
 		return errors.New("请用普通桌面用户启动 Windows 程序")
@@ -118,15 +125,15 @@ func (r Runtime) wait(prefix string) error {
 // Serialize changes per prefix. On recovery from a killed launcher, do not
 // conclude that an unlocked file means its Wine clients have exited.
 func (r Runtime) session(dir string, fn func(prefix string) error) error {
-	return r.sessionFor(dir, activity{Action: "running"}, fn)
-}
-
-func (r Runtime) sessionFor(dir string, task activity, fn func(prefix string) error) error {
-	lock, err := lockSession(dir)
+	lock, err := lockSession(dir, true)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
+	return r.startLocked(dir, activity{Action: "running"}, fn)
+}
+
+func (r Runtime) startLocked(dir string, task activity, fn func(string) error) error {
 	var fs unix.Statfs_t
 	if err := unix.Statfs(dir, &fs); err != nil {
 		return err
@@ -145,7 +152,9 @@ func (r Runtime) sessionFor(dir string, task activity, fn func(prefix string) er
 	if info, err := os.Lstat(prefix); err != nil || !info.IsDir() {
 		return errors.New("无效的 Wine 前缀目录")
 	}
-	if err := r.wait(prefix); err != nil {
+	// Bound recovery when an earlier launcher died with Wine still running.
+	// The final wait on our own session remains unbounded for unsaved work.
+	if err := r.idle(prefix); err != nil {
 		return err
 	}
 	return r.track(dir, prefix, task, fn)
@@ -174,7 +183,10 @@ func (r Runtime) track(dir, prefix string, task activity, fn func(string) error)
 }
 
 func (r Runtime) execute(img Image, prefix, dir string, stdout io.Writer, args ...string) error {
-	if err := unchanged(img); err != nil {
+	if err := img.checkVersion(); err != nil {
+		return err
+	}
+	if err := r.graphics(prefix); err != nil {
 		return err
 	}
 	cmd := r.command(prefix, dir, r.Wine, append([]string{img.Path}, args...)...)
@@ -190,6 +202,10 @@ func (r Runtime) execute(img Image, prefix, dir string, stdout io.Writer, args .
 			return err
 		}
 		cmd.Env = append(cmd.Env, "WINEDLLOVERRIDES=winemenubuilder.exe=;d3d8,d3d9,d3d10core,d3d11,dxgi=n", "DXVK_LOG_LEVEL=none")
+	}
+	// Preparing Wayland or checking the graphics profile can take time.
+	if err := img.checkVersion(); err != nil {
+		return err
 	}
 	cmd.Stdout = stdout
 	if err := cmd.Run(); err != nil {
@@ -210,11 +226,19 @@ func (r Runtime) graphics(prefix string) error {
 	if r.Display != "wayland" || os.Getenv("DISPLAY") != "" {
 		return nil
 	}
+	// A prefix first opened on X11 (or XWayland) may now be used on a
+	// tablet without an X server. Configure each prefix independently.
+	const marker = ".felix-wayland-v1"
+	if info, err := os.Lstat(filepath.Join(prefix, marker)); err == nil && info.Mode().IsRegular() {
+		if reg, err := os.Lstat(filepath.Join(prefix, "user.reg")); err == nil && reg.Mode().IsRegular() {
+			return nil
+		}
+	}
 	cmd := r.command(prefix, prefix, r.Wine, "reg.exe", "add", `HKCU\Software\Wine\Drivers`, "/v", "Graphics", "/d", "wayland,x11", "/f")
 	if err := cmd.Run(); err != nil {
 		return errors.New("配置 Wine Wayland 图形后端失败")
 	}
-	return nil
+	return save(prefix, marker, true)
 }
 
 func dataHome() (string, error) {

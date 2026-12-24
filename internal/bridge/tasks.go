@@ -33,7 +33,9 @@ func (m Manager) Tasks() ([]Task, error) {
 		}
 		a, err := m.load(id)
 		if err != nil && !os.IsNotExist(err) {
-			return nil, err
+			// A damaged record must not hide other running applications.
+			tasks = append(tasks, Task{ID: id, Name: "登记异常 · " + id[:8], Icon: fallbackIcon, State: "unknown"})
+			continue
 		}
 		t := Task{ID: id, Name: a.Name, Icon: fallbackIcon, State: "unknown"}
 		if a.ID != "" {
@@ -42,16 +44,18 @@ func (m Manager) Tasks() ([]Task, error) {
 			}
 			t.Icon = m.appIcon(a)
 		}
-		before, readErr := readOwner(m.dir(id))
-		s, err := m.Status(id)
-		after, lastErr := readOwner(m.dir(id))
-		if err == nil && readErr == nil && lastErr == nil && before == after {
+		s, owner, err := m.sessionSnapshot(id)
+		if err == nil {
 			t.State = s.State
-			if s.State == "busy" {
-				t.Action = before.Activity.Action
-				t.CanStop = before.Stoppable && before.Runtime == m.Runtime
-				if before.Activity.Name != "" {
-					t.Name = before.Activity.Name
+		}
+		if t.State == "busy" {
+			if last, err := readOwner(m.dir(id)); err != nil || last != owner {
+				t.State = "unknown"
+			} else {
+				t.Action = owner.Activity.Action
+				t.CanStop = owner.Stoppable && owner.Runtime == m.Runtime
+				if owner.Activity.Name != "" {
+					t.Name = owner.Activity.Name
 				}
 			}
 		}

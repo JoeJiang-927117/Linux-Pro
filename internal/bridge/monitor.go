@@ -48,9 +48,15 @@ func kib(path, field string) *uint64 {
 }
 
 func belongs(env []byte, dir string) bool {
-	for _, item := range bytes.Split(env, []byte{0}) {
+	for len(env) > 0 {
+		var item []byte
+		item, env, _ = bytes.Cut(env, []byte{0})
 		value, ok := bytes.CutPrefix(item, []byte("WINEPREFIX="))
-		if ok && (string(value) == filepath.Join(dir, "prefix") || string(value) == filepath.Join(dir, "alternate")) {
+		if !ok {
+			continue
+		}
+		suffix, ok := bytes.CutPrefix(value, []byte(dir))
+		if ok && (string(suffix) == "/prefix" || string(suffix) == "/alternate") {
 			return true
 		}
 	}
@@ -60,13 +66,12 @@ func belongs(env []byte, dir string) bool {
 // Follow the exact prefix across forks, including a detached wineserver.
 // Only inspect this uid. Do not return command lines, paths or environments.
 func (m Manager) Report(id string) (Report, error) {
-	s, err := m.Status(id)
+	s, owner, err := m.sessionSnapshot(id)
 	if err != nil {
 		return Report{}, err
 	}
 	dir := m.dir(id)
-	owner, err := readOwner(dir)
-	if err != nil {
+	if owner == (sessionOwner{}) {
 		return Report{}, errUnknown
 	}
 	res := Report{Time: time.Now().UnixMilli(), State: s.State, Complete: s.State != "unknown", Available: kib("/proc/meminfo", "MemAvailable")}
@@ -75,6 +80,7 @@ func (m Manager) Report(id string) (Report, error) {
 		return Report{}, errUnknown
 	}
 	var sum uint64
+	var launcherSeen bool
 	for _, p := range procs {
 		pid, err := strconv.Atoi(p.Name())
 		if err != nil {
@@ -102,7 +108,8 @@ func (m Manager) Report(id string) (Report, error) {
 			continue
 		}
 		base := fmt.Sprintf("/proc/%d", pid)
-		if pid != owner.PID || start != owner.Start || s.State != "busy" {
+		isLauncher := pid == owner.PID && start == owner.Start && s.State == "busy"
+		if !isLauncher {
 			env, err := os.ReadFile(filepath.Join(base, "environ"))
 			if os.IsNotExist(err) {
 				continue
@@ -123,6 +130,7 @@ func (m Manager) Report(id string) (Report, error) {
 			res.UnknownOwners++
 			continue
 		}
+		launcherSeen = launcherSeen || isLauncher
 		res.Processes++
 		if pss == nil {
 			res.MissingPSS++
@@ -131,9 +139,8 @@ func (m Manager) Report(id string) (Report, error) {
 			sum += *pss
 		}
 	}
-	after, err := m.Status(id)
-	last, readErr := readOwner(dir)
-	if err != nil || readErr != nil || last != owner || after != s || (s.State == "busy" && res.Processes == 0) {
+	after, last, err := m.sessionSnapshot(id)
+	if err != nil || last != owner || after != s || (s.State == "busy" && !launcherSeen) {
 		res.Complete = false
 	}
 	if res.Processes > res.MissingPSS {

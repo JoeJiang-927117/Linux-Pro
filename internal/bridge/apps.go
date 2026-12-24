@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 type App struct {
@@ -41,7 +44,7 @@ func (m Manager) load(id string) (App, error) {
 	if !appID.MatchString(id) {
 		return a, errors.New("无效应用 ID")
 	}
-	data, err := os.ReadFile(filepath.Join(m.dir(id), "app.json"))
+	data, err := readRecord(filepath.Join(m.dir(id), "app.json"))
 	if err != nil {
 		return a, err
 	}
@@ -49,6 +52,26 @@ func (m Manager) load(id string) (App, error) {
 		return App{}, errors.New("应用登记损坏")
 	}
 	return a, nil
+}
+
+// All metadata is written by atomic rename. Refuse special files and
+// excessive sizes so one broken application cannot block or exhaust the Dock.
+func readRecord(path string) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return nil, errors.New("应用记录大小或类型异常")
+	}
+	data := make([]byte, info.Size())
+	_, err = io.ReadFull(f, data)
+	return data, err
 }
 
 func save(dir, name string, a any) error {
@@ -148,19 +171,31 @@ func (m Manager) Open(path string, install bool, ui UI) (App, error) {
 	if install {
 		action = "installing"
 	}
-	err = m.Runtime.sessionFor(dir, activity{Action: action, Name: filepath.Base(img.Path)}, func(prefix string) error {
+	lock, err := lockSession(dir, true)
+	if err != nil {
+		return App{}, err
+	}
+	defer lock.Close()
+	current, err := m.load(id)
+	if err == nil {
+		// The original path may be reused after relinking. A new file at
+		// that path must not take over the approved registration and prefix.
 		if install {
-			_, err := m.load(id)
-			if err == nil {
-				return errors.New("该安装器已有登记，请从应用列表启动")
-			}
-			if !os.IsNotExist(err) {
-				return err
-			}
+			return App{}, errors.New("该安装器已有登记，请从应用列表启动")
 		}
-		if err := m.Runtime.graphics(prefix); err != nil {
-			return err
+		if current.Installed || current.Entry != img.Path || current.SHA256 != img.SHA256 {
+			return App{}, errors.New("原入口已移动或更新，请先通过 relink 核验新文件")
 		}
+		if !current.Runtime.sameInstallation(m.Runtime) {
+			return App{}, errors.New("运行环境与登记时不同，请检查 Wine 和 FEX")
+		}
+		if err := realDir(filepath.Join(dir, "prefix")); err != nil {
+			return App{}, errors.New("原应用环境不可用，请先恢复前缀")
+		}
+	} else if !os.IsNotExist(err) {
+		return App{}, err
+	}
+	err = m.Runtime.startLocked(dir, activity{Action: action, Name: filepath.Base(img.Path)}, func(prefix string) error {
 		if err := m.Runtime.execute(img, prefix, filepath.Dir(img.Path), nil); err != nil {
 			return err
 		}
@@ -188,30 +223,41 @@ func (m Manager) Open(path string, install bool, ui UI) (App, error) {
 	return a, err
 }
 
+// Never recreate an archived application or a missing prefix on a stale
+// menu click. Recheck the registration under lock before modifying anything.
+func (m Manager) registeredSession(a App, action string, fn func(string) error) error {
+	dir := m.dir(a.ID)
+	lock, err := lockSession(dir, false)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if current, err := m.load(a.ID); err != nil || current != a {
+		return errors.New("应用登记已变化，请刷新")
+	}
+	if err := realDir(filepath.Join(dir, "prefix")); err != nil {
+		return errors.New("原应用环境不可用，请先恢复前缀")
+	}
+	return m.Runtime.startLocked(dir, activity{Action: action}, fn)
+}
+
 func (m Manager) Run(id string) error {
 	a, err := m.load(id)
 	if err != nil {
 		return err
 	}
-	if _, err := m.appImage(a, filepath.Join(m.dir(id), "prefix")); err != nil {
+	img, err := m.appImage(a, filepath.Join(m.dir(id), "prefix"))
+	if err != nil {
 		return err
 	}
-	return m.Runtime.session(m.dir(id), func(prefix string) error {
-		current, err := m.load(id)
-		if err != nil || current != a {
-			return errors.New("应用登记已变化，请刷新")
-		}
-		img, err := m.appImage(a, prefix)
-		if err != nil {
-			return err
-		}
+	return m.registeredSession(a, "running", func(prefix string) error {
 		return m.Runtime.execute(img, prefix, filepath.Dir(img.Path), nil)
 	})
 }
 
 func (m Manager) appImage(a App, prefix string) (Image, error) {
-	if a.Runtime != m.Runtime {
-		return Image{}, errors.New("运行环境与登记时不同，请检查 Wine、FEX 和图形会话")
+	if !a.Runtime.sameInstallation(m.Runtime) {
+		return Image{}, errors.New("运行环境与登记时不同，请检查 Wine 和 FEX")
 	}
 	img, err := entryImage(a, prefix)
 	if err != nil {
@@ -249,7 +295,7 @@ func (m Manager) Relink(id, path string, ui UI) (App, error) {
 	if err != nil {
 		return App{}, err
 	}
-	if a.Runtime != m.Runtime {
+	if !a.Runtime.sameInstallation(m.Runtime) {
 		return App{}, errors.New("运行环境已变更，不能通过重新定位切换运行时")
 	}
 	var img Image
@@ -269,10 +315,7 @@ func (m Manager) Relink(id, path string, ui UI) (App, error) {
 	if err := m.Runtime.Check(img); err != nil {
 		return App{}, err
 	}
-	err = m.Runtime.sessionFor(m.dir(id), activity{Action: "relinking"}, func(prefix string) error {
-		if current, err := m.load(id); err != nil || current != a {
-			return errors.New("登记已经改变，请刷新后重试")
-		}
+	err = m.registeredSession(a, "relinking", func(prefix string) error {
 		if err := unchanged(img); err != nil {
 			return err
 		}

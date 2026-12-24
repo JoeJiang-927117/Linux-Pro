@@ -302,12 +302,16 @@ func (m Manager) Desktop() error {
 			ids[id] = true
 		}
 	}
-	apps, err := m.Apps()
-	if err != nil {
+	// Sync independently so one damaged registration cannot prevent all
+	// other launchers from being refreshed.
+	dirs, err := os.ReadDir(filepath.Join(m.Base, "apps"))
+	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	for _, a := range apps {
-		ids[a.ID] = true
+	for _, entry := range dirs {
+		if entry.IsDir() && appID.MatchString(entry.Name()) {
+			ids[entry.Name()] = true
+		}
 	}
 	var failures []error
 	for id := range ids {

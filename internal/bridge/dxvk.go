@@ -42,23 +42,53 @@ func profile(prefix string) (*Graphics, error) {
 		return nil, nil
 	}
 	var g Graphics
-	data, err := os.ReadFile(path)
+	data, err := readRecord(path)
 	if err != nil || json.Unmarshal(data, &g) != nil || g.Version != dxvkVersion {
 		return nil, errors.New("DXVK 配置无效，请回退")
 	}
 	return &g, nil
 }
 
-func checkedDLL(path, sum string) ([]byte, error) {
-	stat, err := os.Lstat(path)
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > 32<<20 {
-		return nil, fmt.Errorf("缺少有效的 %s", filepath.Base(path))
+// Stream bytes to the digest and, on installation, to a private file in
+// the destination directory. Only publish bytes that matched the pinned sum.
+func checkedDLL(path, sum, destination string, buf []byte) error {
+	in, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("缺少有效的 %s", filepath.Base(path))
 	}
-	b, err := os.ReadFile(path)
-	if err != nil || fmt.Sprintf("%x", sha256.Sum256(b)) != sum {
-		return nil, fmt.Errorf("%s 与 DXVK %s 校验值不符", filepath.Base(path), dxvkVersion)
+	defer in.Close()
+	const limit = 32 << 20
+	stat, err := in.Stat()
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() <= 0 || stat.Size() > limit {
+		return fmt.Errorf("缺少有效的 %s", filepath.Base(path))
 	}
-	return b, nil
+	digest := sha256.New()
+	var writer io.Writer = digest
+	var tmp *os.File
+	if destination != "" {
+		tmp, err = os.CreateTemp(filepath.Dir(destination), ".dxvk-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp.Name())
+		writer = io.MultiWriter(digest, tmp)
+	}
+	n, err := io.CopyBuffer(writer, io.LimitReader(in, limit+1), buf)
+	if tmp != nil {
+		if closeErr := tmp.Close(); err == nil {
+			err = closeErr
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if n != stat.Size() || fmt.Sprintf("%x", digest.Sum(nil)) != sum {
+		return fmt.Errorf("%s 与 DXVK %s 校验值不符", filepath.Base(path), dxvkVersion)
+	}
+	if tmp != nil {
+		return os.Rename(tmp.Name(), destination)
+	}
+	return nil
 }
 
 // A nonempty source is only used on a fresh, private prefix copy. The live
@@ -68,11 +98,8 @@ func dxvkDLLs(prefix, source string) error {
 	if err := realDir(windows); err != nil {
 		return err
 	}
-	for name, sum := range dxvkFiles {
-		folder := "system32"
-		if filepath.Dir(name) == "x32" {
-			folder = "syswow64"
-		}
+	buf := make([]byte, 64<<10)
+	for arch, folder := range map[string]string{"x32": "syswow64", "x64": "system32"} {
 		dir := filepath.Join(windows, folder)
 		if source != "" {
 			if err := os.MkdirAll(dir, 0700); err != nil {
@@ -82,32 +109,18 @@ func dxvkDLLs(prefix, source string) error {
 		if err := realDir(dir); err != nil {
 			return err
 		}
-		path := filepath.Join(dir, filepath.Base(name))
-		if source == "" {
-			if _, err := checkedDLL(path, sum); err != nil {
+		for name, sum := range dxvkFiles {
+			if filepath.Dir(name) != arch {
+				continue
+			}
+			path := filepath.Join(dir, filepath.Base(name))
+			dest := ""
+			if source != "" {
+				dest, path = path, filepath.Join(source, name)
+			}
+			if err := checkedDLL(path, sum, dest, buf); err != nil {
 				return err
 			}
-			continue
-		}
-		data, err := checkedDLL(filepath.Join(source, name), sum)
-		if err != nil {
-			return err
-		}
-		// Replace a copied Wine link itself, never overwrite its target.
-		tmp, err := os.CreateTemp(dir, ".dxvk-*")
-		if err != nil {
-			return err
-		}
-		_, err = tmp.Write(data)
-		closeErr := tmp.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		if err := os.Rename(tmp.Name(), path); err != nil {
-			return err
 		}
 	}
 	return nil

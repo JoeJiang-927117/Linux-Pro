@@ -92,6 +92,13 @@ func run(args []string) (any, error) {
 }
 
 func dispatch(m bridge.Manager, args []string) (any, error) {
+	if (len(args) == 3 || (len(args) == 4 && args[3] == "--tap")) && args[0] == "test-tablet" && args[1] == "--trusted" {
+		r := m.TabletProbe(args[2], len(args) == 4)
+		if !r.Passed {
+			return r, errors.New("平板窗口测试未通过")
+		}
+		return r, nil
+	}
 	switch len(args) {
 	case 1:
 		switch args[0] {
@@ -187,7 +194,7 @@ func dispatch(m bridge.Manager, args []string) (any, error) {
 			return results, nil
 		}
 	}
-	return nil, errors.New("用法: felix-bridge doctor [--desktop] | inspect FILE | desktop [--default] | manage | tasks | open FILE | install FILE | apps | run ID | launch ID | request-stop ID | relink ID FILE | status ID | stop ID | report ID | monitor ID COUNT | uninstall ID [--confirm CODE] | restore KEY | graphics ID | graphics ID trial DIR | graphics ID enable | graphics ID rollback | test --trusted X86 X64 | verify-7z --trusted 7Z.EXE")
+	return nil, errors.New("用法: felix-bridge doctor [--desktop] | inspect FILE | desktop [--default] | manage | tasks | open FILE | install FILE | apps | run ID | launch ID | request-stop ID | relink ID FILE | status ID | stop ID | report ID | monitor ID COUNT | uninstall ID [--confirm CODE] | restore KEY | graphics ID | graphics ID trial DIR | graphics ID enable | graphics ID rollback | test --trusted X86 X64 | test-tablet --trusted TABLET.EXE [--tap] | verify-7z --trusted 7Z.EXE")
 }
 
 func main() {
@@ -196,7 +203,7 @@ func main() {
 	if errors.Is(err, cancel) {
 		return
 	}
-	if value != nil && (err == nil || args[0] == "test") {
+	if value != nil && (err == nil || args[0] == "test" || args[0] == "test-tablet") {
 		json.NewEncoder(os.Stdout).Encode(value)
 	}
 	if err != nil {

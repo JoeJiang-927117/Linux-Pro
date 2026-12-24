@@ -56,17 +56,21 @@ func gate(dir string) (*os.File, error) {
 	return exclusive(filepath.Join(parent, "."+filepath.Base(dir)+".gate"))
 }
 
-func lockSession(dir string) (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
-		return nil, err
+func lockSession(dir string, create bool) (*os.File, error) {
+	if create {
+		if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+			return nil, err
+		}
 	}
 	g, err := gate(dir)
 	if err != nil {
 		return nil, err
 	}
 	defer g.Close()
-	if err = os.MkdirAll(dir, 0700); err != nil {
-		return nil, err
+	if create {
+		if err = os.MkdirAll(dir, 0700); err != nil {
+			return nil, err
+		}
 	}
 	if err = realDir(dir); err != nil {
 		return nil, err

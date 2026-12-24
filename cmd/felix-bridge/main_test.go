@@ -15,7 +15,7 @@ func TestReadOnlyCommands(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, args := range [][]string{{"open", "file.exe", "extra.exe"}, {"test", "one.exe", "two.exe"}, {"verify-7z", "7z.exe"}, {"inspect", "unknown.exe"}} {
+	for _, args := range [][]string{{"open", "file.exe", "extra.exe"}, {"test", "one.exe", "two.exe"}, {"test-tablet", "probe.exe"}, {"test-tablet", "--trusted", "probe.exe", "--unknown"}, {"verify-7z", "7z.exe"}, {"inspect", "unknown.exe"}} {
 		if _, err := run(args); err == nil {
 			t.Fatal("accepted", args)
 		}

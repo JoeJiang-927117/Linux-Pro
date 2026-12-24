@@ -47,7 +47,24 @@ func (c *capture) matches(marker string) bool {
 }
 
 func (m Manager) Probe(path, machine string) Result {
-	result := Result{Test: machine, Expected: "FELIX-BRIDGE-" + machine}
+	return m.probe(path, machine, machine, "FELIX-BRIDGE-"+machine)
+}
+
+// TabletProbe is opt-in and does not register a permanent desktop entry.
+// A paint result cannot be used as evidence of touch or GPU support.
+func (m Manager) TabletProbe(path string, tap bool) Result {
+	mode := "paint"
+	if tap {
+		mode = "tap"
+	}
+	if m.Runtime.Display == "none" {
+		return Result{Test: "tablet-" + mode, Reason: "平板测试需要图形会话"}
+	}
+	return m.probe(path, "x64", "tablet-"+mode, "FELIX-BRIDGE-TABLET-"+strings.ToUpper(mode), "--"+mode)
+}
+
+func (m Manager) probe(path, machine, name, expected string, args ...string) Result {
+	result := Result{Test: name, Expected: expected}
 	img, err := Inspect(path)
 	result.SHA256 = img.SHA256
 	if err == nil && (img.Machine != machine || img.Subsystem != "console" || img.Managed) {
@@ -57,9 +74,15 @@ func (m Manager) Probe(path, machine string) Result {
 		err = m.Runtime.Check(img)
 	}
 	if err == nil {
-		err = m.Runtime.session(filepath.Join(m.Base, "diagnostics", machine), func(prefix string) error {
+		// Paint and input are two modes of one diagnostic. Keep a single
+		// tablet prefix so rechecking rotation does not duplicate a Wine tree.
+		prefixID := name
+		if name == "tablet-paint" || name == "tablet-tap" {
+			prefixID = "tablet"
+		}
+		err = m.Runtime.session(filepath.Join(m.Base, "diagnostics", prefixID), func(prefix string) error {
 			var out capture
-			if err := m.Runtime.execute(img, prefix, filepath.Dir(img.Path), &out); err != nil {
+			if err := m.Runtime.execute(img, prefix, filepath.Dir(img.Path), &out, args...); err != nil {
 				var exit *exec.ExitError
 				if errors.As(err, &exit) {
 					code := exit.ExitCode()

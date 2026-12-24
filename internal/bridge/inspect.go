@@ -10,12 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 )
 
 type Image struct {
 	resources peResources
+	inspected os.FileInfo
 	Path      string   `json:"path"`
 	Machine   string   `json:"machine"`
 	Bits      int      `json:"bits"`
@@ -44,7 +46,7 @@ func Inspect(path string) (Image, error) {
 	}
 	defer f.Close()
 	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
+	if err != nil || !sameFileVersion(info, opened) {
 		return Image{}, errors.New("打开时文件已变化")
 	}
 	img, err := parsePE(f, info.Size())
@@ -56,12 +58,33 @@ func Inspect(path string) (Image, error) {
 		return Image{}, err
 	}
 	after, err := f.Stat()
-	if err != nil || info.Size() != after.Size() || info.ModTime() != after.ModTime() {
+	if err != nil || !sameFileVersion(opened, after) {
 		return Image{}, errors.New("检查期间文件已变化")
 	}
+	img.inspected = after
 	img.Path = name
 	img.SHA256 = fmt.Sprintf("%x", h.Sum(nil))
 	return img, nil
+}
+
+// A digest is always computed afresh per invocation. While holding a
+// verified Image, reject replacement and in-place edits even if the writer
+// preserved mtime. Never use metadata as a persistent approval cache.
+func sameFileVersion(a, b os.FileInfo) bool {
+	if a == nil || b == nil || !os.SameFile(a, b) || a.Size() != b.Size() || !a.ModTime().Equal(b.ModTime()) {
+		return false
+	}
+	x, ok := a.Sys().(*syscall.Stat_t)
+	y, valid := b.Sys().(*syscall.Stat_t)
+	return ok && valid && x.Ctim == y.Ctim
+}
+
+func (img Image) checkVersion() error {
+	info, err := os.Lstat(img.Path)
+	if err != nil || !sameFileVersion(img.inspected, info) {
+		return errors.New("文件已变化，请重新打开并确认来源")
+	}
+	return nil
 }
 
 type section struct{ rva, size, offset, raw, flags int64 }
